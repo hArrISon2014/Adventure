@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>3D Vast Explorer (Mountains, Water, Ruins)</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: black;
+      font-family: Arial, sans-serif;
+    }
+    #ui {
+      position: absolute;
+      top: 15px;
+      left: 15px;
+      padding: 10px 14px;
+      background: rgba(0,0,0,0.6);
+      color: white;
+      border-radius: 10px;
+      font-size: 14px;
+      line-height: 1.5;
+      z-index: 10;
+    }
+    #crosshair {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 8px;
+      height: 8px;
+      transform: translate(-50%, -50%);
+      border: 2px solid white;
+      border-radius: 50%;
+      z-index: 10;
+      opacity: 0.8;
+    }
+  </style>
+</head>
+<body>
+  <div id="ui"></div>
+  <div id="crosshair"></div>
+
+  <script type="module">
+    import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
+
+    const ui = document.getElementById("ui");
+
+    // --- SCENE ---
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(
+      75,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      5000
+    );
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    // --- DAY/NIGHT LIGHTING ---
+    const sun = new THREE.DirectionalLight(0xffffff, 1.0);
+    sun.position.set(200, 400, 200);
+    scene.add(sun);
+
+    const ambient = new THREE.AmbientLight(0xffffff, 0.35);
+    scene.add(ambient);
+
+    // --- WORLD SETTINGS ---
+    const WORLD_SIZE = 4000;
+    const HALF = WORLD_SIZE / 2;
+
+    // --- HEIGHT FUNCTION (MOUNTAINS/HILLS) ---
+    function getHeight(x, z) {
+      // Simple layered sine noise terrain
+      const h1 = Math.sin(x * 0.002) * 25;
+      const h2 = Math.cos(z * 0.002) * 25;
+      const h3 = Math.sin((x + z) * 0.003) * 35;
+      const h4 = Math.sin(x * 0.01) * 6;
+      const h5 = Math.cos(z * 0.01) * 6;
+
+      // bigger mountains far away
+      const dist = Math.sqrt(x*x + z*z);
+      const mountainBoost = Math.max(0, (dist - 600) * 0.02);
+
+      return h1 + h2 + h3 + h4 + h5 + mountainBoost;
+    }
+
+    // --- TERRAIN MESH ---
+    const terrainGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 200, 200);
+    terrainGeo.rotateX(-Math.PI / 2);
+
+    const pos = terrainGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const y = getHeight(x, z);
+      pos.setY(i, y);
+    }
+    terrainGeo.computeVertexNormals();
+
+    const terrainMat = new THREE.MeshStandardMaterial({
+      color: 0x2e8b57,
+      flatShading: false
+    });
+
+    const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+    scene.add(terrain);
+
+    // --- WATER PLANE ---
+    const WATER_LEVEL = 5;
+    const waterGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE);
+    waterGeo.rotateX(-Math.PI / 2);
+
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x1e90ff,
+      transparent: true,
+      opacity: 0.55
+    });
+
+    const water = new THREE.Mesh(waterGeo, waterMat);
+    water.position.y = WATER_LEVEL;
+    scene.add(water);
+
+    // --- PLAYER ---
+    const player = {
+      x: 0,
+      y: 0,
+      z: 0,
+      speed: 0.5,
+      yVel: 0,
+      gravity: -0.02,
+      jumpPower: 0.6,
+      grounded: false
+    };
+
+    // --- POINTER LOCK ---
+    document.body.addEventListener("click", () => {
+      document.body.requestPointerLock();
+    });
+
+    let yaw = 0;
+    let pitch = 0;
+
+    document.addEventListener("mousemove", (e) => {
+      if (document.pointerLockElement === document.body) {
+        yaw -= e.movementX * 0.002;
+        pitch -= e.movementY * 0.002;
+        pitch = Math.max(-1.4, Math.min(1.4, pitch));
+      }
+    });
+
+    // --- CONTROLS ---
+    const keys = {};
+    document.addEventListener("keydown", (e) => {
+      keys[e.key.toLowerCase()] = true;
+
+      if (e.code === "Space" && player.grounded) {
+        player.yVel = player.jumpPower;
+        player.grounded = false;
+      }
+    });
+
+    document.addEventListener("keyup", (e) => {
+      keys[e.key.toLowerCase()] = false;
+    });
+
+    // --- OBJECTS: TREES ---
+    function makeTree(x, z) {
+      const baseY = getHeight(x, z);
+
+      if (baseY < WATER_LEVEL + 2) return; // don't spawn underwater
+
+      const trunkGeo = new THREE.CylinderGeometry(0.6, 0.9, 7, 10);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b3a1f });
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+      trunk.position.set(x, baseY + 3.5, z);
+
+      const leavesGeo = new THREE.SphereGeometry(3.5, 14, 14);
+      const leavesMat = new THREE.MeshStandardMaterial({ color: 0x0b6623 });
+      const leaves = new THREE.Mesh(leavesGeo, leavesMat);
+      leaves.position.set(x, baseY + 9, z);
+
+      scene.add(trunk);
+      scene.add(leaves);
+    }
+
+    for (let i = 0; i < 350; i++) {
+      const x = (Math.random() - 0.5) * (WORLD_SIZE - 200);
+      const z = (Math.random() - 0.5) * (WORLD_SIZE - 200);
+      makeTree(x, z);
+    }
+
+    // --- OBJECTS: RUINS ---
+    function makeRuin(x, z) {
+      const baseY = getHeight(x, z);
+
+      if (baseY < WATER_LEVEL + 2) return;
+
+      const ruinMat = new THREE.MeshStandardMaterial({ color: 0x888888 });
+
+      // Pillars
+      for (let i = 0; i < 6; i++) {
+        const pillarGeo = new THREE.BoxGeometry(3, 14, 3);
+        const pillar = new THREE.Mesh(pillarGeo, ruinMat);
+
+        const px = x + (Math.random() - 0.5) * 25;
+        const pz = z + (Math.random() - 0.5) * 25;
+        const py = getHeight(px, pz);
+
+        pillar.position.set(px, py + 7, pz);
+        pillar.rotation.y = Math.random() * Math.PI;
+
+        scene.add(pillar);
+      }
+
+      // Broken walls
+      for (let i = 0; i < 4; i++) {
+        const wallGeo = new THREE.BoxGeometry(18, 6, 2.5);
+        const wall = new THREE.Mesh(wallGeo, ruinMat);
+
+        const wx = x + (Math.random() - 0.5) * 30;
+        const wz = z + (Math.random() - 0.5) * 30;
+        const wy = getHeight(wx, wz);
+
+        wall.position.set(wx, wy + 3, wz);
+        wall.rotation.y = Math.random() * Math.PI;
+
+        scene.add(wall);
+      }
+
+      // Altar block
+      const altarGeo = new THREE.BoxGeometry(10, 3, 10);
+      const altar = new THREE.Mesh(altarGeo, ruinMat);
+      altar.position.set(x, baseY + 1.5, z);
+      scene.add(altar);
+    }
+
+    for (let i = 0; i < 35; i++) {
+      const x = (Math.random() - 0.5) * 2500;
+      const z = (Math.random() - 0.5) * 2500;
+      makeRuin(x, z);
+    }
+
+    // --- OBJECTS: ROCKS ---
+    function makeRock(x, z) {
+      const baseY = getHeight(x, z);
+
+      if (baseY < WATER_LEVEL + 1) return;
+
+      const rockGeo = new THREE.DodecahedronGeometry(3 + Math.random()
